@@ -1,0 +1,1372 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="Wohnungskontrolle"/>
+  <meta name="theme-color" content="#0a1520"/>
+  <title>Wohnungskontrolle</title>
+
+  <!-- PWA Icons (inline SVG als Data-URL) -->
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%230a1520' rx='40'/%3E%3Crect x='15' y='15' width='150' height='150' fill='%23e63946' rx='28'/%3E%3Cpolygon points='90,32 152,80 28,80' fill='white'/%3E%3Crect x='32' y='80' width='116' height='72' rx='4' fill='white' opacity='.85'/%3E%3Crect x='72' y='104' width='36' height='48' rx='4' fill='%23e63946'/%3E%3Crect x='38' y='90' width='28' height='22' rx='3' fill='%23e63946' opacity='.7'/%3E%3Crect x='114' y='90' width='28' height='22' rx='3' fill='%23e63946' opacity='.7'/%3E%3C/svg%3E"/>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background: #0a1520;
+      font-family: 'Inter', sans-serif;
+      color: #e8f0fc;
+      overscroll-behavior: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    #root { min-height: 100vh; min-height: -webkit-fill-available; }
+    /* Safe area fuer iPhone Notch */
+    .safe-top { padding-top: env(safe-area-inset-top); }
+  </style>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
+
+  <!-- React + Babel (fuer JSX im Browser) -->
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect } = React;
+
+
+// ─── TOKENS ───────────────────────────────────────────────────────────────────
+const C = {
+  bg:"#0a1520", surface:"#111e2d", card:"#162338", border:"#1e3050",
+  accent:"#e63946", blue:"#2563eb", blueL:"#60a5fa",
+  green:"#22c55e", orange:"#f59e0b", purple:"#8b5cf6",
+  red:"#e63946", yellow:"#facc15", smoke:"#94a3b8",
+  text:"#e8f0fc", muted:"#5a7299",
+};
+
+const GS = `
+  @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:${C.bg}; font-family:'Inter',sans-serif; color:${C.text}; -webkit-tap-highlight-color:transparent; }
+  input,textarea,select,button { font-family:'Inter',sans-serif; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.55} }
+`;
+
+// ─── GEBÄUDETYPEN ─────────────────────────────────────────────────────────────
+const TYPEN = [
+  { id:"einfamilienhaus", label:"Einfamilienhaus",  sub:"freistehend, Dachstuhl",   hasDG:true,  shape:"gable",  hasNeighbor:false },
+  { id:"doppelhaus",      label:"Doppelhaus",       sub:"2 Haushälften, Dachstuhl", hasDG:true,  shape:"double", hasNeighbor:true  },
+  { id:"reihenhaus",      label:"Reihenhaus",       sub:"Reihe, Dachstuhl",         hasDG:true,  shape:"row",    hasNeighbor:true  },
+  { id:"hochhaus",        label:"Hochhaus",         sub:"alleinstehend, flach",     hasDG:false, shape:"tower",  hasNeighbor:false },
+  { id:"flachbau",        label:"Flachbau",         sub:"ohne Dachstuhl",           hasDG:false, shape:"flat",   hasNeighbor:false },
+];
+
+// ─── STATUS ───────────────────────────────────────────────────────────────────
+function wStat(w) {
+  if (!w) return "neu";
+  if (w.brandwohnung) return "brand";
+  if (w.personVerblieben) return "verblieben";
+  if (w.personVermutet) return "alarm";
+  if (w.verqualmt) return "rauch";
+  if (w.durchsucht) return "ok";
+  if (w.tuerAufgebrochen) return "aufgebr";
+  return "offen";
+}
+const SDEF = {
+  neu:        { color:"#2a3a52", bg:"#0d1520",   icon:".", label:"-"              },
+  offen:      { color:"#5a7299", bg:"#131f30",   icon:"o", label:"Offen"          },
+  ok:         { color:"#22c55e", bg:"#052e16cc", icon:"v", label:"Kontrolliert"   },
+  alarm:      { color:"#e63946", bg:"#450a0acc", icon:"!", label:"Person vermutet"},
+  verblieben: { color:"#facc15", bg:"#422006cc", icon:"P", label:"Person verblieben"},
+  aufgebr:    { color:"#f97316", bg:"#431407cc", icon:"!", label:"Aufgebrochen"   },
+  rauch:      { color:"#94a3b8", bg:"#0f172acc", icon:"~", label:"Verraucht"      },
+  brand:      { color:"#facc15", bg:"#3b0764cc", icon:"🔥", label:"Brandwohnung"  },
+};
+const sc = s => SDEF[s]?.color || C.muted;
+const sb = s => SDEF[s]?.bg    || C.card;
+const sl = s => SDEF[s]?.label || "-";
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+function buildEtagen(ug, og, dg) {
+  const r = [];
+  for (let i = dg; i >= 1; i--) r.push({ key:`dg${i}`, label:dg===1?"DG":`${i}. DG`, type:"dg", floor:og+i });
+  for (let i = og; i >= 1; i--) r.push({ key:`og${i}`, label:`${i}. OG`, type:"og", floor:i });
+  r.push({ key:"eg", label:"EG", type:"eg", floor:0 });
+  for (let i = 1; i <= ug; i++) r.push({ key:`ug${i}`, label:`${i}. UG`, type:"ug", floor:-i });
+  return r;
+}
+function eCol(t) { return {dg:C.purple, og:C.blue, eg:C.green, ug:C.orange}[t] || C.muted; }
+function wohnNr(floor, nr) {
+  return `${floor}.${String(nr).padStart(2,"0")}`;
+}
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
+}
+
+// ─── SVG ICONS ────────────────────────────────────────────────────────────────
+function HausLogo() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 22 22" fill="none">
+      <polygon points="11,2 20,10 2,10" fill="#fff" opacity="0.95"/>
+      <rect x="3.5" y="10" width="15" height="10" rx="1" fill="#fff" opacity="0.8"/>
+      <rect x="9" y="13" width="4" height="7" rx="0.5" fill="#e63946"/>
+      <rect x="4.5" y="12" width="3" height="2.5" rx="0.5" fill="#e63946" opacity="0.7"/>
+      <rect x="14.5" y="12" width="3" height="2.5" rx="0.5" fill="#e63946" opacity="0.7"/>
+    </svg>
+  );
+}
+
+function PersonIcon({ color="#e63946", size=10 }) {
+  return (
+    <svg width={size} height={size * 1.6} viewBox="0 0 10 16" fill="none">
+      <circle cx="5" cy="3.5" r="2.8" fill={color}/>
+      <path d="M1 15 C1 10 9 10 9 15" fill={color}/>
+    </svg>
+  );
+}
+
+function RauchIcon({ size=18, opacity=0.9 }) {
+  return (
+    <svg width={size} height={size * 0.75} viewBox="0 0 24 18" fill="none" style={{opacity}}>
+      <ellipse cx="9"  cy="10" rx="7"   ry="5"   fill="#64748b"/>
+      <ellipse cx="16" cy="11" rx="6"   ry="4.5" fill="#475569"/>
+      <ellipse cx="6"  cy="12" rx="4.5" ry="3.5" fill="#334155"/>
+      <ellipse cx="12" cy="8"  rx="5"   ry="4"   fill="#64748b"/>
+      <ellipse cx="18" cy="9"  rx="4"   ry="3.5" fill="#475569"/>
+    </svg>
+  );
+}
+
+// ─── SILHOUETTEN (Auswahl-Screen) ─────────────────────────────────────────────
+function Silhouette({ id, sel }) {
+  const f = sel ? "#2563eb28" : "#1a2840";
+  const s = sel ? C.blue : C.muted;
+  switch (id) {
+    case "einfamilienhaus": return (
+      <svg viewBox="0 0 120 95" width="86" height="68" fill="none">
+        <polygon points="18,50 60,8 102,50" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="22" y="50" width="76" height="40" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="52" y="68" width="16" height="22" rx="1" fill={sel?C.blue:C.muted}/>
+        <rect x="28" y="57" width="14" height="11" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.5"/>
+        <rect x="78" y="57" width="14" height="11" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.5"/>
+        <rect x="68" y="17" width="8" height="16" rx="1" fill={f} stroke={s} strokeWidth="1.5"/>
+      </svg>
+    );
+    case "doppelhaus": return (
+      <svg viewBox="0 0 130 95" width="96" height="68" fill="none">
+        {[0,1].map(i => (
+          <g key={i} transform={`translate(${i*60},0)`}>
+            <polygon points="10,50 40,8 70,50" fill={f} stroke={s} strokeWidth="2"/>
+            <rect x="12" y="50" width="56" height="40" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+            <rect x="30" y="67" width="14" height="23" rx="1" fill={sel?C.blue:C.muted}/>
+            <rect x="15" y="58" width="12" height="10" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.3"/>
+            <rect x="47" y="58" width="12" height="10" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.3"/>
+          </g>
+        ))}
+      </svg>
+    );
+    case "reihenhaus": return (
+      <svg viewBox="0 0 170 95" width="124" height="68" fill="none">
+        {[0,1,2].map(i => (
+          <g key={i} transform={`translate(${i*52},0)`}>
+            <polygon points="8,50 34,10 60,50" fill={f} stroke={s} strokeWidth="1.8"/>
+            <rect x="10" y="50" width="48" height="40" fill={f} stroke={s} strokeWidth="1.8"/>
+            <rect x="24" y="67" width="12" height="23" rx="1" fill={sel?C.blue:C.muted}/>
+            <rect x="13" y="58" width="10" height="9" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.2"/>
+            <rect x="37" y="58" width="10" height="9" rx="1" fill={sel?"#d0e4ff":"#1e3050"} stroke={s} strokeWidth="1.2"/>
+          </g>
+        ))}
+      </svg>
+    );
+    case "hochhaus": return (
+      <svg viewBox="0 0 80 110" width="50" height="68" fill="none">
+        <rect x="12" y="5" width="56" height="100" rx="2" fill={f} stroke={s} strokeWidth="2"/>
+        {[0,1,2,3,4,5,6,7].map(r => [0,1,2].map(c => (
+          <rect key={`${r}-${c}`} x={18+c*16} y={10+r*12} width="10" height="8" rx="1"
+            fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1"/>
+        )))}
+        <rect x="31" y="93" width="18" height="12" rx="1" fill={sel?C.blue:C.muted}/>
+      </svg>
+    );
+    case "flachbau": return (
+      <svg viewBox="0 0 140 75" width="104" height="58" fill="none">
+        <rect x="8" y="15" width="124" height="6" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="8" y="21" width="124" height="48" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        {[0,1,2,3].map(i => (
+          <rect key={i} x={16+i*30} y="30" width="20" height="14" rx="1"
+            fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1.5"/>
+        ))}
+        <rect x="56" y="50" width="20" height="19" rx="1" fill={sel?C.blue:C.muted}/>
+      </svg>
+    );
+    case "winkelbau": return (
+      <svg viewBox="0 0 120 90" width="92" height="68" fill="none">
+        <rect x="8" y="8" width="55" height="76" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="8" y="62" width="106" height="22" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        {[0,1,2].map(i => <rect key={i} x={14} y={14+i*22} width="10" height="14" rx="1" fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1.2"/>)}
+        {[0,1,2].map(i => <rect key={i} x={68+i*16} y={66} width="10" height="11" rx="1" fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1.2"/>)}
+        <rect x="29" y="70" width="12" height="18" rx="1" fill={sel?C.blue:C.muted}/>
+      </svg>
+    );
+    case "pflegeheim": return (
+      <svg viewBox="0 0 140 85" width="104" height="62" fill="none">
+        <rect x="8" y="8" width="124" height="72" rx="2" fill={f} stroke={s} strokeWidth="2"/>
+        {[0,1,2,3].map(r => [0,1,2,3,4].map(c => (
+          <rect key={`${r}-${c}`} x={14+c*24} y={12+r*16} width="16" height="10" rx="1"
+            fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1"/>
+        )))}
+        <rect x="58" y="70" width="24" height="10" rx="1" fill={sel?C.blue:C.muted}/>
+      </svg>
+    );
+    case "nebengebaeude": return (
+      <svg viewBox="0 0 120 70" width="92" height="56" fill="none">
+        <rect x="8" y="20" width="104" height="5" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="8" y="25" width="104" height="40" rx="1" fill={f} stroke={s} strokeWidth="2"/>
+        <rect x="14" y="30" width="34" height="28" rx="1" fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1.5"/>
+        <rect x="54" y="30" width="34" height="28" rx="1" fill={sel?"#d0e4ff":"#1a2840"} stroke={s} strokeWidth="1.5"/>
+        <rect x="94" y="37" width="12" height="28" rx="1" fill={sel?C.blue:C.muted}/>
+      </svg>
+    );
+    default: return null;
+  }
+}
+
+// ─── UI ATOMS ─────────────────────────────────────────────────────────────────
+function StepBtn({ onClick, children }) {
+  return (
+    <button onClick={onClick} style={{
+      width:36, height:36, borderRadius:8, border:`1px solid ${C.border}`,
+      background:C.surface, color:C.text, fontSize:22, cursor:"pointer",
+      display:"flex", alignItems:"center", justifyContent:"center",
+    }}>{children}</button>
+  );
+}
+
+function AppHeader({ sub, onBack, right }) {
+  return (
+    <div style={{
+      background:C.surface, borderBottom:`2px solid ${C.accent}`,
+      padding:"11px 14px", display:"flex", alignItems:"center", gap:10,
+      position:"sticky", top:0, zIndex:30,
+    }}>
+      {onBack && (
+        <button onClick={onBack} style={{
+          background:"none", border:`1px solid ${C.border}`, color:C.text,
+          borderRadius:8, width:34, height:34, cursor:"pointer", fontSize:17,
+          display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0,
+        }}>{"<"}</button>
+      )}
+      <div style={{
+        background:C.accent, borderRadius:8, width:34, height:34,
+        display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0,
+      }}>
+        <HausLogo/>
+      </div>
+      <div style={{ flex:1, minWidth:0 }}>
+        <div style={{ fontFamily:"Rajdhani", fontSize:17, fontWeight:700, letterSpacing:1, lineHeight:1.1 }}>
+          WOHNUNGSKONTROLLE
+        </div>
+        {sub && <div style={{ fontSize:10, color:C.muted, marginTop:1 }}>{sub}</div>}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange, col, icon, label, big, sub }) {
+  return (
+    <button onClick={() => onChange(!checked)} style={{
+      display:"flex", alignItems:"center", gap:10, width:"100%", textAlign:"left",
+      background:checked ? `${col}18` : C.card,
+      border:`2px solid ${checked ? col : C.border}`,
+      borderRadius:10, padding:big ? "13px 14px" : "10px 12px",
+      cursor:"pointer", transition:"all 0.13s",
+      boxShadow:checked && big ? `0 0 12px ${col}44` : "none",
+    }}>
+      <div style={{
+        width:28, height:28, borderRadius:6, flexShrink:0,
+        background:checked ? col : C.surface, border:`2px solid ${checked ? col : C.border}`,
+        display:"flex", alignItems:"center", justifyContent:"center",
+        fontSize:big ? 15 : 13, color:"#fff", fontWeight:700,
+      }}>{checked ? icon : ""}</div>
+      <div style={{ flex:1 }}>
+        <div style={{ fontSize:big ? 15 : 14, color:checked ? col : C.text, fontWeight:checked ? 700 : 400 }}>
+          {label}
+        </div>
+        {sub && <div style={{ fontSize:10, color:C.muted, marginTop:1 }}>{sub}</div>}
+      </div>
+      {big && checked && <div style={{ fontSize:10, color:col, fontWeight:600 }}>AKTIV</div>}
+    </button>
+  );
+}
+
+// ─── SCREEN 1: GEBÄUDETYP ─────────────────────────────────────────────────────
+function Screen1({ onNext, letzterEinsatz, onFortsetzen }) {
+  const [sel, setSel] = useState(null);
+  return (
+    <div style={{ minHeight:"100vh", background:C.bg, display:"flex", flexDirection:"column" }}>
+      <style>{GS}</style>
+      <AppHeader right={
+        <span style={{ fontSize:11, color:C.muted, background:C.card,
+          padding:"2px 10px", borderRadius:6, border:`1px solid ${C.border}`, flexShrink:0 }}>1/3</span>
+      }/>
+      <div style={{ flex:1, padding:"18px 14px", maxWidth:700, margin:"0 auto", width:"100%" }}>
+
+        {/* Letzter Einsatz Banner */}
+        {letzterEinsatz && (
+          <button onClick={onFortsetzen} style={{
+            width:"100%", marginBottom:18, padding:"14px 18px",
+            background:"#0d2340", border:`2px solid ${C.blue}`,
+            borderRadius:12, cursor:"pointer",
+            display:"flex", alignItems:"center", gap:14, textAlign:"left",
+          }}>
+            <div style={{ fontSize:28, flexShrink:0 }}>
+              <HausLogo/>
+            </div>
+            <div style={{ flex:1 }}>
+              <div style={{ fontFamily:"Rajdhani", fontSize:16, fontWeight:700, color:C.blueL }}>
+                Letzten Einsatz fortsetzen
+              </div>
+              <div style={{ fontSize:12, color:C.muted, marginTop:2 }}>
+                {letzterEinsatz.gebaeude?.label} &middot; {
+                  (() => {
+                    const s = letzterEinsatz.struktur;
+                    const parts = [];
+                    if (s?.ug > 0) parts.push(`${s.ug} UG`);
+                    parts.push("EG");
+                    if (s?.og > 0) parts.push(`${s.og} OG`);
+                    if (s?.dg > 0) parts.push(`${s.dg} DG`);
+                    return parts.join(" + ");
+                  })()
+                }
+              </div>
+            </div>
+            <div style={{ color:C.blue, fontSize:20 }}>{">"}</div>
+          </button>
+        )}
+
+        <h2 style={{ fontFamily:"Rajdhani", fontSize:22, fontWeight:700, marginBottom:4 }}>
+          {letzterEinsatz ? "Neuen Einsatz starten" : "Gebaudetyp wahlen"}
+        </h2>
+        <p style={{ color:C.muted, fontSize:13, marginBottom:18 }}>Was entspricht dem Gebaude am ehesten?</p>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:20 }}>
+          {TYPEN.map(t => {
+            const active = sel === t.id;
+            return (
+              <button key={t.id} onClick={() => setSel(t.id)} style={{
+                background:active ? "#162e52" : C.card,
+                border:`2px solid ${active ? C.blue : C.border}`,
+                borderRadius:12, padding:"16px 10px", cursor:"pointer",
+                display:"flex", flexDirection:"column", alignItems:"center", gap:8,
+                transition:"all 0.15s", boxShadow:active ? `0 0 0 3px #2563eb22` : "none",
+              }}>
+                <Silhouette id={t.id} sel={active}/>
+                <div>
+                  <div style={{ fontFamily:"Rajdhani", fontSize:15, fontWeight:700, color:active ? C.blueL : C.text }}>
+                    {t.label}
+                  </div>
+                  <div style={{ fontSize:10, color:C.muted, marginTop:1 }}>{t.sub}</div>
+                </div>
+                {active && (
+                  <div style={{ background:`${C.blue}22`, borderRadius:20, padding:"1px 10px",
+                    fontSize:10, fontWeight:600, color:C.blue }}>Ausgewahlt</div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <button disabled={!sel} onClick={() => onNext(TYPEN.find(t => t.id === sel))} style={{
+          width:"100%", padding:"14px", borderRadius:12,
+          background:sel ? C.accent : C.border, color:sel ? "#fff" : C.muted, border:"none",
+          fontSize:16, fontFamily:"Rajdhani", fontWeight:700, letterSpacing:1,
+          cursor:sel ? "pointer" : "not-allowed",
+        }}>WEITER</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── SCREEN 2: ETAGENSTRUKTUR ─────────────────────────────────────────────────
+function Screen2({ gebaeude, onBack, onNext }) {
+  const [ug, setUg] = useState(0);
+  const [og, setOg] = useState(2);
+  const [dg, setDg] = useState(gebaeude.hasDG ? 1 : 0);
+  const etagen = buildEtagen(ug, og, gebaeude.hasDG ? dg : 0);
+  return (
+    <div style={{ minHeight:"100vh", background:C.bg, display:"flex", flexDirection:"column" }}>
+      <AppHeader sub={gebaeude.label} onBack={onBack} right={
+        <span style={{ fontSize:11, color:C.muted, background:C.card,
+          padding:"2px 10px", borderRadius:6, border:`1px solid ${C.border}`, flexShrink:0 }}>2/3</span>
+      }/>
+      <div style={{ flex:1, padding:"20px 14px", maxWidth:540, margin:"0 auto", width:"100%", display:"flex", flexDirection:"column", gap:12 }}>
+        <div>
+          <h2 style={{ fontFamily:"Rajdhani", fontSize:21, fontWeight:700, marginBottom:3 }}>Etagenstruktur</h2>
+          <p style={{ color:C.muted, fontSize:13 }}>Wie viele Etagen hat das Gebaude?</p>
+        </div>
+        <div style={{ display:"flex", gap:12, alignItems:"flex-start" }}>
+          <div style={{ flex:1, display:"flex", flexDirection:"column", gap:10 }}>
+            {[
+              { label:"Untergeschosse (UG)", v:ug, set:setUg, max:5, col:C.orange },
+              { label:"Obergeschosse (OG)",  v:og, set:setOg, max:20, col:C.blue  },
+              ...(gebaeude.hasDG ? [{ label:"Dachgeschosse (DG)", v:dg, set:setDg, max:3, col:C.purple }] : []),
+            ].map(({ label, v, set, max, col }) => (
+              <div key={label} style={{
+                background:C.card, borderRadius:10, padding:"11px 14px",
+                border:`1px solid ${C.border}`, display:"flex", alignItems:"center", justifyContent:"space-between",
+              }}>
+                <span style={{ fontFamily:"Rajdhani", fontSize:14, fontWeight:600 }}>{label}</span>
+                <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+                  <StepBtn onClick={() => set(Math.max(0, v-1))}>-</StepBtn>
+                  <span style={{ fontFamily:"Rajdhani", fontSize:22, fontWeight:700, minWidth:28, textAlign:"center", color:col }}>{v}</span>
+                  <StepBtn onClick={() => set(Math.min(max, v+1))}>+</StepBtn>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ background:C.card, borderRadius:12, border:`1px solid ${C.border}`,
+            padding:"12px 10px", minWidth:86, display:"flex", flexDirection:"column", alignItems:"center", gap:3 }}>
+            <div style={{ fontSize:9, color:C.muted, textTransform:"uppercase", letterSpacing:1, marginBottom:4 }}>Vorschau</div>
+            {etagen.map(e => (
+              <div key={e.key} style={{
+                width:e.type==="dg" ? 56 : 72, height:18, borderRadius:4,
+                background:`${eCol(e.type)}22`, border:`1.5px solid ${eCol(e.type)}`,
+                display:"flex", alignItems:"center", justifyContent:"center",
+                fontSize:10, fontFamily:"Rajdhani", fontWeight:600, color:eCol(e.type),
+              }}>{e.label}</div>
+            ))}
+            <div style={{ width:78, height:3, background:C.border, borderRadius:2, marginTop:2 }}/>
+          </div>
+        </div>
+        <button onClick={() => onNext({ ug, og, dg:gebaeude.hasDG ? dg : 0 })} style={{
+          width:"100%", padding:"14px", borderRadius:12, background:C.accent,
+          color:"#fff", border:"none", fontSize:16, fontFamily:"Rajdhani",
+          fontWeight:700, letterSpacing:1, cursor:"pointer", marginTop:4,
+        }}>WEITER</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── WOHNUNGS-KACHEL ──────────────────────────────────────────────────────────
+function WohnungsKachel({ nr, floor, w, onClick }) {
+  const s = wStat(w);
+  const color = sc(s);
+  const bg = sb(s);
+  const isBrand = w?.brandwohnung;
+  const isRauch = w?.verqualmt;
+  const isVerblieben = w?.personVerblieben;
+  const isPerson = w?.personVermutet;
+  const personAnz = w?.personAnzahl || 1;
+  const tuerOffen = w?.tueroffen || w?.tuerAufgebrochen;
+  const tuerAufgebr = w?.tuerAufgebrochen;
+  // Tuer: aufgebrochen immer orange, sonst Wohnungsstatus-Farbe
+  const doorColor = tuerAufgebr ? C.orange : color;
+  const doorBg    = tuerAufgebr ? `${C.orange}50` : tuerOffen ? `${color}30` : `${color}15`;
+  const displayNr = wohnNr(floor, nr);
+
+  return (
+    <button onClick={onClick} style={{
+      flex:1, height:"100%", position:"relative",
+      background:isBrand ? "#2d0d0099" : bg,
+      border:"none", borderLeft:"1px solid rgba(255,255,255,0.05)",
+      cursor:"pointer", overflow:"hidden",
+      display:"flex", flexDirection:"column",
+      alignItems:"center", justifyContent:"space-between",
+      padding:"5px 3px 0",
+      animation:isBrand ? "pulse 1.4s ease-in-out infinite" : isVerblieben ? "pulse 2.5s ease-in-out infinite" : "none",
+    }}>
+      {/* Statuslinie oben */}
+      <div style={{ position:"absolute", top:0, left:0, right:0, height:2, background:color, opacity:w ? 0.8 : 0.15 }}/>
+
+      {/* Brand Glow */}
+      {isBrand && (
+        <div style={{ position:"absolute", inset:0,
+          background:`radial-gradient(ellipse at 50% 120%, ${C.yellow}22 0%, transparent 70%)`,
+          pointerEvents:"none" }}/>
+      )}
+
+      {/* Rauch-Overlay */}
+      {isRauch && (
+        <div style={{ position:"absolute", inset:0, zIndex:3, pointerEvents:"none",
+          background:"linear-gradient(150deg,#334155dd,#1e293bcc)",
+          boxShadow:"inset 0 0 14px #47556988, 0 0 0 2px #64748b",
+          display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:3 }}>
+          <RauchIcon size={26} opacity={1}/>
+          <div style={{ fontSize:7, color:"#94a3b8", fontWeight:700, letterSpacing:1.5, textTransform:"uppercase" }}>VERRAUCHT</div>
+        </div>
+      )}
+
+      {/* Inhalt */}
+      <div style={{ flex:1, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center", gap:2, padding:"0 4px", zIndex:1, width:"100%" }}>
+        {/* Personen-Icons */}
+        {(isPerson || isVerblieben) && (
+          <div style={{ display:"flex", gap:1, alignItems:"flex-end", justifyContent:"center" }}>
+            {Array.from({ length:Math.min(personAnz, 4) }, (_, i) => (
+              <PersonIcon key={i} color={isVerblieben ? C.yellow : C.red} size={9}/>
+            ))}
+            {personAnz > 4 && (
+              <span style={{ fontSize:8, color:isVerblieben ? C.yellow : C.red, fontWeight:700, lineHeight:1.8 }}>
+                +{personAnz-4}
+              </span>
+            )}
+          </div>
+        )}
+        {/* Name */}
+        {w?.name ? (
+          <div style={{ fontSize:11, fontWeight:600, color:C.text, textAlign:"center",
+            lineHeight:1.2, maxWidth:"100%", wordBreak:"break-word",
+            textShadow:isBrand ? `0 0 6px ${C.yellow}88` : "none" }}>{w.name}</div>
+        ) : (
+          <div style={{ fontSize:10, color:"#2a3a52" }}>Wohng.</div>
+        )}
+        {/* Nummer */}
+        <div style={{ fontFamily:"Rajdhani", fontSize:11, fontWeight:700,
+          color:w ? color : "#1e3050", lineHeight:1, letterSpacing:0.3 }}>{displayNr}</div>
+        {w?.zeit && <div style={{ fontSize:7, color:"#3a5070" }}>{w.zeit}</div>}
+      </div>
+
+      {/* Tuer unten */}
+      <div style={{
+        alignSelf:"center", width:11, height:14,
+        borderRadius:"2px 2px 0 0",
+        background:doorBg, border:`1.5px solid ${doorColor}66`,
+        borderBottom:"none", position:"relative", flexShrink:0, zIndex:1,
+      }}>
+        <div style={{ position:"absolute", right:1, top:"50%", transform:"translateY(-50%)",
+          width:2, height:2, borderRadius:"50%", background:doorColor, opacity:0.9 }}/>
+        {tuerOffen && !tuerAufgebr && (
+          <div style={{ position:"absolute", top:0, left:0, bottom:0, width:"35%",
+            background:`${doorColor}20`, borderRight:`1px solid ${doorColor}50` }}/>
+        )}
+        {tuerAufgebr && (
+          <svg style={{ position:"absolute", inset:0 }} width="11" height="14" viewBox="0 0 11 14">
+            <line x1="2" y1="2" x2="9" y2="12" stroke={doorColor} strokeWidth="1.5" opacity="0.8"/>
+          </svg>
+        )}
+      </div>
+
+      {/* Badge oben rechts */}
+      <div style={{ position:"absolute", top:3, right:3, display:"flex", flexDirection:"column", gap:1, zIndex:4 }}>
+        {isBrand && <div style={{ fontSize:9 }}>🔥</div>}
+        {isRauch && !isBrand && <RauchIcon size={10} opacity={1}/>}
+        {!isBrand && !isRauch && w && s !== "ok" && (
+          <div style={{ fontSize:8, color, fontWeight:700, lineHeight:1 }}>
+            {s === "alarm" ? "!" : s === "verblieben" ? "P" : s === "aufgebr" ? "!" : ""}
+          </div>
+        )}
+        {s === "ok" && !isBrand && <div style={{ fontSize:8, color, fontWeight:700 }}>ok</div>}
+      </div>
+    </button>
+  );
+}
+
+// ─── DG REIHE (schraege Waende als SVG-Trapez) ───────────────────────────────
+function DGEtageRow({ etage, idx, totalDG, eState, onKonfig, onDetail }) {
+  const data = eState[etage.key] || { count:0, wohnungen:{} };
+  const count = data.count || 0;
+  const color = eCol(etage.type);
+  let etDone=0, etAlarm=0, etBrand=0, etRauch=0, etVerblieben=0;
+  for (let i=1; i<=count; i++) {
+    const w = data.wohnungen[i];
+    if (w?.durchsucht) etDone++;
+    if (w?.personVermutet) etAlarm++;
+    if (w?.brandwohnung) etBrand++;
+    if (w?.verqualmt) etRauch++;
+    if (w?.personVerblieben) etVerblieben++;
+  }
+  const complete = count > 0 && etDone === count;
+  const H = 90;
+  // Sanfte Schraege: oberstes DG am schmalsten
+  const slopeTop = (totalDG - idx) * 12;
+  const slopeBot = (totalDG - idx - 1) * 12;
+  const wallColor = "#091422";
+  const wallStroke = "#2a4e78";
+
+  return (
+    <div style={{ position:"relative", height:H, overflow:"visible" }}>
+      {/* SVG Trapez */}
+      <svg style={{ position:"absolute", inset:0, width:"100%", height:"100%", overflow:"visible" }}
+        preserveAspectRatio="none" viewBox="0 0 100 100">
+        <polygon
+          points={`${slopeTop},0 ${100-slopeTop},0 ${100-slopeBot},100 ${slopeBot},100`}
+          fill={wallColor} stroke={wallStroke} strokeWidth="0.4"
+        />
+        <line x1={slopeTop} y1="0" x2={slopeBot} y2="100" stroke={wallStroke} strokeWidth="1.5"/>
+        <line x1={100-slopeTop} y1="0" x2={100-slopeBot} y2="100" stroke={wallStroke} strokeWidth="1.5"/>
+      </svg>
+
+      {/* Inhalt */}
+      <div style={{
+        position:"absolute",
+        left:`${slopeTop}%`, right:`${slopeTop}%`,
+        top:0, bottom:0,
+        display:"flex", alignItems:"stretch",
+      }}>
+        {/* Etagenlabel */}
+        <div style={{ width:44, flexShrink:0, display:"flex", flexDirection:"column",
+          alignItems:"center", justifyContent:"center", gap:2,
+          background:`${color}10`, borderRight:`2px solid ${color}40` }}>
+          <div style={{ fontFamily:"Rajdhani", fontSize:13, fontWeight:700, color,
+            textShadow:`0 0 6px ${color}66` }}>{etage.label}</div>
+          {count > 0 && <div style={{ fontSize:9, color:complete?C.green:C.muted }}>{etDone}/{count}</div>}
+          {complete && <div style={{ fontSize:10, color:C.green }}>ok</div>}
+          {etBrand > 0 && <div style={{ fontSize:11, animation:"pulse 1s infinite" }}>🔥</div>}
+          {etVerblieben > 0 && !etBrand && <PersonIcon color={C.yellow} size={9}/>}
+          {etAlarm > 0 && !etBrand && !etVerblieben && (
+            <div style={{ width:13, height:13, borderRadius:"50%", background:C.red,
+              display:"flex", alignItems:"center", justifyContent:"center",
+              fontSize:7, fontWeight:700, color:"#fff" }}>{etAlarm}</div>
+          )}
+          {etRauch > 0 && !etBrand && <RauchIcon size={11} opacity={1}/>}
+        </div>
+
+        {/* Wohnungen */}
+        <div style={{ flex:1, display:"flex", alignSelf:"stretch" }}>
+          {count === 0 ? (
+            <button onClick={() => onKonfig(etage.key)} style={{
+              flex:1, background:"none", border:"none",
+              borderLeft:`1px dashed ${color}25`,
+              cursor:"pointer", color:`${color}88`, fontSize:12,
+              display:"flex", alignItems:"center", justifyContent:"center", gap:4,
+            }}>+ konfigurieren</button>
+          ) : (
+            <div style={{ display:"flex", flex:1, height:"100%", borderLeft:`1px solid ${color}15` }}>
+              {Array.from({ length:count }, (_, i) => (
+                <WohnungsKachel key={i+1} nr={i+1} floor={etage.floor}
+                  w={data.wohnungen[i+1]}
+                  onClick={() => onDetail({ key:etage.key, nr:i+1 })}/>
+              ))}
+              <button onClick={() => onKonfig(etage.key)} style={{
+                width:16, height:"100%", background:"none", flexShrink:0,
+                border:"none", borderLeft:`1px dashed ${C.border}20`,
+                color:"#1e3050", cursor:"pointer", fontSize:10,
+                display:"flex", alignItems:"center", justifyContent:"center",
+              }}>e</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── NORMALE ETAGEN-REIHE ─────────────────────────────────────────────────────
+function EtagenRow({ etage, isUG, idx, eState, onKonfig, onDetail }) {
+  const data = eState[etage.key] || { count:0, wohnungen:{} };
+  const count = data.count || 0;
+  const color = eCol(etage.type);
+  let etDone=0, etAlarm=0, etBrand=0, etRauch=0, etVerblieben=0;
+  for (let i=1; i<=count; i++) {
+    const w = data.wohnungen[i];
+    if (w?.durchsucht) etDone++;
+    if (w?.personVermutet) etAlarm++;
+    if (w?.brandwohnung) etBrand++;
+    if (w?.verqualmt) etRauch++;
+    if (w?.personVerblieben) etVerblieben++;
+  }
+  const complete = count > 0 && etDone === count;
+  const floorBg = isUG ? "#04090f" : idx%2===0 ? "#0a1828" : "#0c1e30";
+  const wallStroke = "#1e3a58";
+
+  return (
+    <div style={{ display:"flex", alignItems:"stretch", height:82,
+      background:floorBg, borderBottom:`1px solid ${wallStroke}44`, position:"relative" }}>
+      {/* Linke Wand */}
+      <div style={{ width:8, flexShrink:0,
+        background:`linear-gradient(90deg,${wallStroke}90,${wallStroke}20)`,
+        borderLeft:`2.5px solid ${wallStroke}aa` }}/>
+      {/* Etagenlabel */}
+      <div style={{ width:44, flexShrink:0, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center", gap:2,
+        background:`linear-gradient(90deg,${color}12,${color}06)`,
+        borderRight:`2px solid ${color}40` }}>
+        <div style={{ fontFamily:"Rajdhani", fontSize:14, fontWeight:700, color, lineHeight:1,
+          textShadow:`0 0 8px ${color}66` }}>{etage.label}</div>
+        {count > 0 && (
+          <div style={{ fontSize:9, color:complete?C.green:C.muted, fontWeight:complete?600:400 }}>
+            {etDone}/{count}
+          </div>
+        )}
+        {complete && <div style={{ fontSize:10, color:C.green, lineHeight:1 }}>ok</div>}
+        {etBrand > 0 && <div style={{ fontSize:12, animation:"pulse 1s infinite" }}>🔥</div>}
+        {etVerblieben > 0 && !etBrand && <PersonIcon color={C.yellow} size={10}/>}
+        {etAlarm > 0 && !etBrand && !etVerblieben && (
+          <div style={{ width:14, height:14, borderRadius:"50%", background:C.red,
+            display:"flex", alignItems:"center", justifyContent:"center",
+            fontSize:8, fontWeight:700, color:"#fff" }}>{etAlarm}</div>
+        )}
+        {etRauch > 0 && !etBrand && <RauchIcon size={12} opacity={1}/>}
+      </div>
+      {/* Wohnungen */}
+      <div style={{ flex:1, display:"flex", alignSelf:"stretch" }}>
+        {count === 0 ? (
+          <button onClick={() => onKonfig(etage.key)} style={{
+            flex:1, background:`${color}05`, border:"none",
+            borderLeft:`1px dashed ${color}25`,
+            cursor:"pointer", color:`${color}99`, fontSize:12,
+            display:"flex", alignItems:"center", justifyContent:"center", gap:5,
+          }}>+ konfigurieren</button>
+        ) : (
+          <div style={{ display:"flex", flex:1, height:"100%", borderLeft:`1px solid ${color}20` }}>
+            {Array.from({ length:count }, (_, i) => (
+              <WohnungsKachel key={i+1} nr={i+1} floor={etage.floor}
+                w={data.wohnungen[i+1]}
+                onClick={() => onDetail({ key:etage.key, nr:i+1 })}/>
+            ))}
+            <button onClick={() => onKonfig(etage.key)} style={{
+              width:18, height:"100%", background:"none", flexShrink:0,
+              border:"none", borderLeft:`1px dashed ${C.border}22`,
+              color:"#1e3050", cursor:"pointer", fontSize:10,
+              display:"flex", alignItems:"center", justifyContent:"center",
+            }}>e</button>
+          </div>
+        )}
+      </div>
+      {/* Rechte Wand */}
+      <div style={{ width:8, flexShrink:0,
+        background:`linear-gradient(270deg,${wallStroke}90,${wallStroke}20)`,
+        borderRight:`2.5px solid ${wallStroke}aa` }}/>
+    </div>
+  );
+}
+
+// ─── GEBAUDE-QUERSCHNITT ──────────────────────────────────────────────────────
+function GebaeudeSilhouette({ etagen, eState, onKonfig, onDetail }) {
+  const dgEtagen     = etagen.filter(e => e.type === "dg");
+  const normalEtagen = etagen.filter(e => e.type !== "dg" && e.type !== "ug");
+  const ugEtagen     = etagen.filter(e => e.type === "ug");
+  const hasDG  = dgEtagen.length > 0;
+  const hasUG  = ugEtagen.length > 0;
+  const wallStroke = "#1e3a58";
+
+  return (
+    <div>
+      {/* Flacher Dach-Abschluss */}
+      {hasDG && (
+        <div style={{ height:6, background:"#091422",
+          borderTop:`3px solid #2a4e78`,
+          borderLeft:`2.5px solid ${wallStroke}aa`, borderRight:`2.5px solid ${wallStroke}aa` }}/>
+      )}
+
+      {/* DG-Etagen mit schraegen Waenden */}
+      {dgEtagen.map((e, idx) => (
+        <DGEtageRow key={e.key} etage={e} idx={idx} totalDG={dgEtagen.length}
+          eState={eState} onKonfig={onKonfig} onDetail={onDetail}/>
+      ))}
+
+      {hasDG && (
+        <div style={{ height:3, background:`linear-gradient(90deg,transparent,#2a4e7888,transparent)` }}/>
+      )}
+
+      {/* Normale Etagen */}
+      {normalEtagen.map((e, idx) => (
+        <EtagenRow key={e.key} etage={e} idx={idx}
+          eState={eState} onKonfig={onKonfig} onDetail={onDetail}/>
+      ))}
+
+      {hasUG && (
+        <div style={{ height:5, background:`linear-gradient(#0a1828,#020609)`,
+          borderTop:`2px solid ${wallStroke}66` }}/>
+      )}
+
+      {/* Untergeschosse */}
+      {ugEtagen.map((e, idx) => (
+        <EtagenRow key={e.key} etage={e} isUG={true} idx={idx}
+          eState={eState} onKonfig={onKonfig} onDetail={onDetail}/>
+      ))}
+
+      {/* Fundament */}
+      <div style={{ height:10, background:`linear-gradient(#04080f,#020406)`,
+        borderTop:`3px solid ${wallStroke}88`,
+        borderLeft:`2.5px solid ${wallStroke}aa`, borderRight:`2.5px solid ${wallStroke}aa` }}/>
+    </div>
+  );
+}
+
+// ─── SCREEN 3: HAUPTANSICHT ───────────────────────────────────────────────────
+function Screen3({ gebaeude, struktur, onBack, onSaveGlobal, onResetGlobal, initialHaeuser }) {
+  const etagen = buildEtagen(struktur.ug, struktur.og, struktur.dg);
+
+  const [allHaeuser, setAllHaeuser] = useState(initialHaeuser || [{}]);
+  const [hausIdx, setHausIdx] = useState(0);
+  const [konfig, setKonfig] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [showReset, setShowReset] = useState(false);
+
+  // Autosave bei jeder Aenderung
+  useEffect(() => {
+    if (onSaveGlobal) onSaveGlobal(allHaeuser);
+  }, [allHaeuser]);
+
+  const totalHaeuser = gebaeude.hasNeighbor ? 3 : 1;
+  const haeuser = allHaeuser.length >= totalHaeuser
+    ? allHaeuser
+    : [...allHaeuser, ...Array(totalHaeuser - allHaeuser.length).fill({})];
+
+  const eState = haeuser[hausIdx] || {};
+
+  function setEState(updater) {
+    const next = typeof updater === "function" ? updater(eState) : updater;
+    setAllHaeuser(prev => {
+      const r = [...haeuser];
+      r[hausIdx] = next;
+      return r;
+    });
+  }
+
+  async function handleReset() {
+    if (onResetGlobal) await onResetGlobal();
+    setAllHaeuser([{}]);
+    setHausIdx(0);
+    setShowReset(false);
+  }
+
+  function saveCount(key, count) {
+    setEState(p => ({ ...p, [key]:{ count, wohnungen:p[key]?.wohnungen||{} } }));
+    setKonfig(null);
+  }
+  function saveWohnung(key, nr, data) {
+    setEState(p => ({ ...p, [key]:{ ...p[key], wohnungen:{ ...(p[key]?.wohnungen||{}), [nr]:data } } }));
+    setDetail(null);
+  }
+
+  let total=0, done=0, alarms=0, brands=0;
+  Object.values(eState).forEach(e => {
+    total += e.count || 0;
+    Object.values(e.wohnungen || {}).forEach(w => {
+      if (w?.durchsucht) done++;
+      if (w?.personVermutet) alarms++;
+      if (w?.brandwohnung) brands++;
+    });
+  });
+  const pct = total > 0 ? Math.round((done/total)*100) : 0;
+  const hausLabels = ["Betroffenes Haus", "Linkes Nachbarhaus", "Rechtes Nachbarhaus"];
+
+  return (
+    <div style={{ minHeight:"100vh", background:C.bg, display:"flex", flexDirection:"column" }}>
+      <AppHeader sub={`${gebaeude.label} - ${etagen.length} Etagen`} onBack={onBack} right={
+        <div style={{ display:"flex", gap:8, alignItems:"center", flexShrink:0 }}>
+          <div style={{ textAlign:"center" }}>
+            <div style={{ fontFamily:"Rajdhani", fontSize:16, fontWeight:700,
+              color:pct===100?C.green:C.blueL, lineHeight:1 }}>{pct}%</div>
+            <div style={{ fontSize:9, color:C.muted }}>kontrolliert</div>
+          </div>
+          {brands > 0 && <div style={{ fontSize:16, animation:"pulse 1s infinite" }}>🔥</div>}
+          {alarms > 0 && (
+            <div style={{ background:C.red, borderRadius:20, padding:"2px 8px",
+              fontFamily:"Rajdhani", fontSize:13, fontWeight:700, color:"#fff" }}>
+              ! {alarms}
+            </div>
+          )}
+          {/* Gespeichert-Indikator + Reset */}
+          <button onClick={() => setShowReset(true)} style={{
+            background:"none", border:`1px solid ${C.border}`, borderRadius:8,
+            color:C.muted, cursor:"pointer", fontSize:11, padding:"4px 8px",
+            display:"flex", alignItems:"center", gap:4,
+          }}>
+            <div style={{ width:6, height:6, borderRadius:"50%", background:C.green, flexShrink:0 }}/>
+            Reset
+          </button>
+        </div>
+      }/>
+
+      {/* Reset-Bestätigungsdialog */}
+      {showReset && (
+        <div style={{ position:"fixed", inset:0, background:"#000c", zIndex:100,
+          display:"flex", alignItems:"center", justifyContent:"center" }}>
+          <div style={{ background:C.surface, border:`1px solid ${C.border}`,
+            borderRadius:16, padding:"24px", maxWidth:320, width:"90%",
+            boxShadow:"0 20px 60px #000a" }}>
+            <div style={{ fontFamily:"Rajdhani", fontSize:20, fontWeight:700, marginBottom:8 }}>
+              Alles zuruecksetzen?
+            </div>
+            <div style={{ fontSize:13, color:C.muted, marginBottom:20 }}>
+              Alle eingetragenen Wohnungen und Statusangaben werden geloescht. Das kann nicht rueckgaengig gemacht werden.
+            </div>
+            <div style={{ display:"flex", gap:10 }}>
+              <button onClick={() => setShowReset(false)} style={{
+                flex:1, padding:"11px", borderRadius:10, background:"none",
+                border:`1px solid ${C.border}`, color:C.muted, cursor:"pointer", fontSize:14,
+              }}>Abbrechen</button>
+              <button onClick={handleReset} style={{
+                flex:1, padding:"11px", borderRadius:10, background:C.accent,
+                border:"none", color:"#fff", cursor:"pointer",
+                fontFamily:"Rajdhani", fontSize:15, fontWeight:700,
+              }}>ZURUECKSETZEN</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ height:3, background:C.border }}>
+        <div style={{ height:3, background:pct===100?C.green:C.blue,
+          width:`${pct}%`, transition:"width 0.4s" }}/>
+      </div>
+
+      {/* Nachbarhaus-Navigation */}
+      {gebaeude.hasNeighbor && (
+        <div style={{ background:C.surface, borderBottom:`1px solid ${C.border}`,
+          padding:"8px 14px", display:"flex", alignItems:"center", gap:10 }}>
+          <button onClick={() => setHausIdx(h => Math.max(0,h-1))} disabled={hausIdx===0}
+            style={{ width:32, height:32, borderRadius:8, border:`1px solid ${C.border}`,
+              background:hausIdx===0?C.bg:C.card, color:hausIdx===0?C.muted:C.text,
+              cursor:hausIdx===0?"not-allowed":"pointer", fontSize:14,
+              display:"flex", alignItems:"center", justifyContent:"center" }}>{"<"}</button>
+          <div style={{ flex:1, textAlign:"center" }}>
+            <div style={{ fontFamily:"Rajdhani", fontSize:15, fontWeight:700,
+              color:hausIdx===0?C.accent:C.blueL }}>
+              {hausLabels[hausIdx]}
+            </div>
+            <div style={{ fontSize:10, color:C.muted, marginTop:1 }}>
+              {hausIdx+1} von {totalHaeuser}
+            </div>
+          </div>
+          <button onClick={() => setHausIdx(h => Math.min(totalHaeuser-1,h+1))} disabled={hausIdx===totalHaeuser-1}
+            style={{ width:32, height:32, borderRadius:8, border:`1px solid ${C.border}`,
+              background:hausIdx===totalHaeuser-1?C.bg:C.card,
+              color:hausIdx===totalHaeuser-1?C.muted:C.text,
+              cursor:hausIdx===totalHaeuser-1?"not-allowed":"pointer", fontSize:14,
+              display:"flex", alignItems:"center", justifyContent:"center" }}>{">"}</button>
+        </div>
+      )}
+
+      <div style={{ flex:1, overflowY:"auto", padding:"10px 10px 28px" }}>
+        <div style={{ maxWidth:680, margin:"0 auto" }}>
+          <GebaeudeSilhouette
+            etagen={etagen} eState={eState}
+            onKonfig={setKonfig} onDetail={setDetail}/>
+
+          {/* Legende */}
+          <div style={{ marginTop:14, display:"flex", gap:8, flexWrap:"wrap", justifyContent:"center" }}>
+            {[
+              { label:"Offen", color:C.muted },
+              { label:"Kontrolliert", color:C.green },
+              { label:"Aufgebrochen", color:C.orange },
+              { label:"Person vermutet", color:C.red },
+              { label:"Person verblieben", color:C.yellow },
+              { label:"Verraucht", color:C.smoke },
+              { label:"Brandwohnung", color:C.yellow },
+            ].map(x => (
+              <div key={x.label} style={{ display:"flex", alignItems:"center", gap:4, fontSize:11, color:C.muted }}>
+                <div style={{ width:8, height:8, borderRadius:2, background:x.color }}/>
+                {x.label}
+              </div>
+            ))}
+          </div>
+
+          {total > 0 && done === total && (
+            <div style={{ marginTop:16, background:"#14532d44", border:`2px solid ${C.green}`,
+              borderRadius:14, padding:"14px 20px", textAlign:"center" }}>
+              <div style={{ fontSize:26 }}>ok</div>
+              <div style={{ fontFamily:"Rajdhani", fontSize:18, fontWeight:700, color:C.green, marginTop:4 }}>
+                Gebaude vollstandig kontrolliert!
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {konfig && (
+        <KonfigModal etage={etagen.find(e => e.key===konfig)}
+          current={eState[konfig]?.count||0}
+          onSave={n => saveCount(konfig,n)} onClose={() => setKonfig(null)}/>
+      )}
+      {detail && (
+        <WohnungsModal
+          etage={etagen.find(e => e.key===detail.key)}
+          nr={detail.nr}
+          data={(eState[detail.key]?.wohnungen||{})[detail.nr]||{}}
+          onSave={d => saveWohnung(detail.key,detail.nr,d)}
+          onClose={() => setDetail(null)}/>
+      )}
+    </div>
+  );
+}
+
+// ─── KONFIG MODAL ─────────────────────────────────────────────────────────────
+function KonfigModal({ etage, current, onSave, onClose }) {
+  const [n, setN] = useState(current);
+  const color = eCol(etage.type);
+  return (
+    <div style={{ position:"fixed", inset:0, background:"#000c", zIndex:50,
+      display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
+      <div style={{ background:C.surface, borderTop:`3px solid ${color}`,
+        borderRadius:"16px 16px 0 0", padding:"18px 20px 34px",
+        width:"100%", maxWidth:520, boxShadow:"0 -20px 60px #000a" }}>
+        <div style={{ width:36, height:4, background:C.border, borderRadius:2, margin:"0 auto 16px" }}/>
+        <div style={{ fontFamily:"Rajdhani", fontSize:19, fontWeight:700, color, marginBottom:16 }}>
+          {etage.label} - Wohnungsanzahl
+        </div>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:20, marginBottom:22 }}>
+          <StepBtn onClick={() => setN(Math.max(0,n-1))}>-</StepBtn>
+          <span style={{ fontFamily:"Rajdhani", fontSize:48, fontWeight:700, color, minWidth:60, textAlign:"center" }}>{n}</span>
+          <StepBtn onClick={() => setN(Math.min(30,n+1))}>+</StepBtn>
+        </div>
+        <div style={{ display:"flex", gap:10 }}>
+          <button onClick={onClose} style={{ flex:1, padding:"12px", borderRadius:10,
+            background:"none", border:`1px solid ${C.border}`, color:C.muted, cursor:"pointer", fontSize:14 }}>
+            Abbrechen
+          </button>
+          <button onClick={() => onSave(n)} style={{ flex:2, padding:"12px", borderRadius:10,
+            background:color, border:"none", color:"#fff", cursor:"pointer",
+            fontSize:15, fontFamily:"Rajdhani", fontWeight:700 }}>UEBERNEHMEN</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── WOHNUNGS-DETAIL MODAL ────────────────────────────────────────────────────
+function WohnungsModal({ etage, nr, data, onSave, onClose }) {
+  const [name,          setName]     = useState(data.name||"");
+  const [zeit,          setZeit]     = useState(data.zeit||nowTime());
+  const [brandwohnung,  setBrand]    = useState(data.brandwohnung||false);
+  const [verqualmt,     setRauch]    = useState(data.verqualmt||false);
+  const [durchsucht,    setD]        = useState(data.durchsucht||false);
+  const [person,        setPerson]   = useState(data.personVermutet||false);
+  const [personVerblieben, setVerbl] = useState(data.personVerblieben||false);
+  const [personAnzahl,  setAnz]      = useState(data.personAnzahl||1);
+  const [personGrund,   setGrund]    = useState(data.personGrund||"");
+  const [tueroffen,     setTO]       = useState(data.tueroffen||false);
+  const [aufgebr,       setAuf]      = useState(data.tuerAufgebrochen||false);
+  const [schluessel,    setSchl]     = useState(data.schluessel||false);
+  const [schNr,         setSchNr]    = useState(data.schluesselNr||"");
+  const [haustier,      setTier]     = useState(data.haustier||false);
+  const [notiz,         setNotiz]    = useState(data.notiz||"");
+
+  const GRUENDE   = ["Gerausche gehort","Bewegung gesehen","Nachbar-Info","Licht an","Sonstiges"];
+  const ZUSTAENDE = ["Gehfahig","Bettlagerig","Im sicheren Bereich","Hilfsbeduerftig","Kind","Verletzt"];
+
+  const color = eCol(etage?.type || "eg");
+  const s = wStat({ brandwohnung, verqualmt, durchsucht, personVermutet:person,
+    personVerblieben, tuerAufgebrochen:aufgebr });
+
+  const inp = {
+    width:"100%", background:C.card, border:`1px solid ${C.border}`,
+    borderRadius:8, padding:"9px 11px", color:C.text, fontSize:14, outline:"none",
+  };
+  const lbl = {
+    fontSize:10, color:C.muted, textTransform:"uppercase",
+    letterSpacing:0.8, marginBottom:5, marginTop:13, display:"block",
+  };
+
+  const personColor = personVerblieben ? C.yellow : C.red;
+
+  return (
+    <div style={{ position:"fixed", inset:0, background:"#000d", zIndex:50,
+      display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
+      <div style={{ background:C.surface, borderTop:`3px solid ${brandwohnung?C.yellow:color}`,
+        borderRadius:"18px 18px 0 0", padding:"16px 18px 30px",
+        width:"100%", maxWidth:560, boxShadow:"0 -20px 60px #000a",
+        maxHeight:"92vh", overflowY:"auto",
+        animation:brandwohnung?"pulse 2s ease-in-out infinite":"none" }}>
+
+        <div style={{ width:36, height:4, background:C.border, borderRadius:2, margin:"0 auto 12px" }}/>
+
+        <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:14 }}>
+          <div style={{ flex:1 }}>
+            <div style={{ fontFamily:"Rajdhani", fontSize:20, fontWeight:700,
+              color:brandwohnung?C.yellow:color, lineHeight:1 }}>
+              {etage?.label} - Wohnung {wohnNr(etage?.floor??0, nr)}
+            </div>
+            <div style={{ fontSize:10, color:C.muted, marginTop:2 }}>Einsatzdokumentation</div>
+          </div>
+          <div style={{ background:SDEF[s]?.bg||C.card, border:`2px solid ${SDEF[s]?.color||C.muted}`,
+            borderRadius:10, padding:"5px 10px", display:"flex", alignItems:"center", gap:5 }}>
+            <span style={{ fontSize:12, color:SDEF[s]?.color, fontFamily:"Rajdhani", fontWeight:600 }}>{sl(s)}</span>
+          </div>
+        </div>
+
+        {/* Einsatz-Kennzeichnung */}
+        <label style={{ ...lbl, color:C.yellow }}>Einsatz-Kennzeichnung</label>
+        <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+          <Toggle checked={brandwohnung} onChange={setBrand} col={C.yellow} icon="🔥"
+            label="Brandwohnung - Brandherd" big/>
+          <button onClick={() => setRauch(!verqualmt)} style={{
+            display:"flex", alignItems:"center", gap:10, width:"100%", textAlign:"left",
+            background:verqualmt?`${C.smoke}22`:C.card,
+            border:`2px solid ${verqualmt?C.smoke:C.border}`,
+            borderRadius:10, padding:"13px 14px", cursor:"pointer",
+            boxShadow:verqualmt?`0 0 12px ${C.smoke}33`:"none" }}>
+            <div style={{ width:28, height:28, borderRadius:6, flexShrink:0,
+              background:verqualmt?`${C.smoke}55`:C.surface,
+              border:`2px solid ${verqualmt?C.smoke:C.border}`,
+              display:"flex", alignItems:"center", justifyContent:"center" }}>
+              <RauchIcon size={18} opacity={verqualmt?1:0.4}/>
+            </div>
+            <span style={{ fontSize:15, color:verqualmt?C.smoke:C.text, fontWeight:verqualmt?700:400 }}>
+              Wohnung verraucht
+            </span>
+            {verqualmt && <div style={{ marginLeft:"auto", fontSize:10, color:C.smoke, fontWeight:600 }}>AKTIV</div>}
+          </button>
+        </div>
+
+        <label style={lbl}>Name an der Klingel</label>
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="z.B. Mueller" style={inp}/>
+
+        <label style={lbl}>Zeitstempel</label>
+        <input type="time" value={zeit} onChange={e => setZeit(e.target.value)} style={inp}/>
+
+        <label style={lbl}>Status</label>
+        <div style={{ display:"flex", flexDirection:"column", gap:7 }}>
+          <Toggle checked={durchsucht} onChange={setD} col={C.green} icon="ok"
+            label="Wohnung durchsucht / kontrolliert"/>
+
+          {/* Person vermutet */}
+          <button onClick={() => setPerson(!person)} style={{
+            display:"flex", alignItems:"center", gap:10, width:"100%", textAlign:"left",
+            background:person?`${C.red}18`:C.card,
+            border:`2px solid ${person?C.red:C.border}`,
+            borderRadius:10, padding:"10px 12px", cursor:"pointer" }}>
+            <div style={{ width:28, height:28, borderRadius:6, flexShrink:0,
+              background:person?C.red:C.surface, border:`2px solid ${person?C.red:C.border}`,
+              display:"flex", alignItems:"center", justifyContent:"center", gap:1 }}>
+              {person && <><PersonIcon color="#fff" size={8}/><PersonIcon color="#fff" size={8}/></>}
+            </div>
+            <span style={{ fontSize:14, color:person?C.red:C.text, fontWeight:person?700:400 }}>
+              Person vermutet
+            </span>
+          </button>
+
+          {person && (
+            <div style={{ background:`${C.red}0e`, border:`1px solid ${C.red}33`,
+              borderRadius:10, padding:"12px 14px", display:"flex", flexDirection:"column", gap:10 }}>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+                <div>
+                  <div style={{ fontSize:12, color:C.red, fontWeight:600, marginBottom:3 }}>Anzahl Personen</div>
+                  <div style={{ display:"flex", gap:2, alignItems:"flex-end" }}>
+                    {Array.from({ length:Math.min(personAnzahl,5) }, (_, i) => <PersonIcon key={i} color={C.red} size={11}/>)}
+                    {personAnzahl > 5 && <span style={{ fontSize:10, color:C.red, fontWeight:700 }}>+{personAnzahl-5}</span>}
+                  </div>
+                </div>
+                <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                  <button onClick={() => setAnz(Math.max(1,personAnzahl-1))} style={{
+                    width:30, height:30, borderRadius:7, border:`1px solid ${C.red}55`,
+                    background:C.card, color:C.red, fontSize:18, cursor:"pointer",
+                    display:"flex", alignItems:"center", justifyContent:"center" }}>-</button>
+                  <span style={{ fontFamily:"Rajdhani", fontSize:22, fontWeight:700,
+                    color:C.red, minWidth:24, textAlign:"center" }}>{personAnzahl}</span>
+                  <button onClick={() => setAnz(Math.min(20,personAnzahl+1))} style={{
+                    width:30, height:30, borderRadius:7, border:`1px solid ${C.red}55`,
+                    background:C.card, color:C.red, fontSize:18, cursor:"pointer",
+                    display:"flex", alignItems:"center", justifyContent:"center" }}>+</button>
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize:11, color:C.muted, marginBottom:6 }}>Wie wurde vermutet?</div>
+                <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
+                  {GRUENDE.map(g => (
+                    <button key={g} onClick={() => setGrund(g===personGrund?"":g)} style={{
+                      padding:"5px 10px", borderRadius:20, fontSize:11, cursor:"pointer",
+                      background:personGrund===g?`${C.red}33`:C.card,
+                      border:`1.5px solid ${personGrund===g?C.red:C.border}`,
+                      color:personGrund===g?C.red:C.muted, fontWeight:personGrund===g?600:400 }}>{g}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Person verblieben */}
+          <button onClick={() => setVerbl(!personVerblieben)} style={{
+            display:"flex", alignItems:"center", gap:10, width:"100%", textAlign:"left",
+            background:personVerblieben?`${C.yellow}18`:C.card,
+            border:`2px solid ${personVerblieben?C.yellow:C.border}`,
+            borderRadius:10, padding:"10px 12px", cursor:"pointer",
+            boxShadow:personVerblieben?`0 0 10px ${C.yellow}33`:"none" }}>
+            <div style={{ width:28, height:28, borderRadius:6, flexShrink:0,
+              background:personVerblieben?`${C.yellow}cc`:C.surface,
+              border:`2px solid ${personVerblieben?C.yellow:C.border}`,
+              display:"flex", alignItems:"center", justifyContent:"center" }}>
+              {personVerblieben && <PersonIcon color="#000" size={9}/>}
+            </div>
+            <div style={{ flex:1 }}>
+              <div style={{ fontSize:14, color:personVerblieben?C.yellow:C.text, fontWeight:personVerblieben?700:400 }}>
+                Person in Wohnung verblieben
+              </div>
+              <div style={{ fontSize:10, color:C.muted, marginTop:1 }}>Person angetroffen, verbleibt vor Ort</div>
+            </div>
+          </button>
+
+          {personVerblieben && (
+            <div style={{ background:`${C.yellow}0a`, border:`1px solid ${C.yellow}33`,
+              borderRadius:10, padding:"12px 14px", display:"flex", flexDirection:"column", gap:10 }}>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+                <div>
+                  <div style={{ fontSize:12, color:C.yellow, fontWeight:600, marginBottom:3 }}>Anzahl Personen</div>
+                  <div style={{ display:"flex", gap:2, alignItems:"flex-end" }}>
+                    {Array.from({ length:Math.min(personAnzahl,5) }, (_, i) => <PersonIcon key={i} color={C.yellow} size={11}/>)}
+                    {personAnzahl > 5 && <span style={{ fontSize:10, color:C.yellow, fontWeight:700 }}>+{personAnzahl-5}</span>}
+                  </div>
+                </div>
+                <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                  <button onClick={() => setAnz(Math.max(1,personAnzahl-1))} style={{
+                    width:30, height:30, borderRadius:7, border:`1px solid ${C.yellow}55`,
+                    background:C.card, color:C.yellow, fontSize:18, cursor:"pointer",
+                    display:"flex", alignItems:"center", justifyContent:"center" }}>-</button>
+                  <span style={{ fontFamily:"Rajdhani", fontSize:22, fontWeight:700,
+                    color:C.yellow, minWidth:24, textAlign:"center" }}>{personAnzahl}</span>
+                  <button onClick={() => setAnz(Math.min(20,personAnzahl+1))} style={{
+                    width:30, height:30, borderRadius:7, border:`1px solid ${C.yellow}55`,
+                    background:C.card, color:C.yellow, fontSize:18, cursor:"pointer",
+                    display:"flex", alignItems:"center", justifyContent:"center" }}>+</button>
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize:11, color:C.muted, marginBottom:6 }}>Zustand der Person(en)</div>
+                <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
+                  {ZUSTAENDE.map(z => (
+                    <button key={z} onClick={() => setGrund(z===personGrund?"":z)} style={{
+                      padding:"5px 10px", borderRadius:20, fontSize:11, cursor:"pointer",
+                      background:personGrund===z?`${C.yellow}33`:C.card,
+                      border:`1.5px solid ${personGrund===z?C.yellow:C.border}`,
+                      color:personGrund===z?C.yellow:C.muted, fontWeight:personGrund===z?600:400 }}>{z}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <label style={lbl}>Tuer</label>
+        <div style={{ display:"flex", flexDirection:"column", gap:7 }}>
+          <Toggle checked={tueroffen} onChange={setTO} col={C.muted} icon="-" label="Tuer offen"/>
+          <Toggle checked={aufgebr} onChange={v => { setAuf(v); if (v) setTO(true); }}
+            col={C.orange} icon="!" label="Tuer aufgebrochen"/>
+        </div>
+
+        <label style={lbl}>Schluessel</label>
+        <Toggle checked={schluessel} onChange={setSchl} col={C.purple} icon="S" label="Schluessel vorhanden"/>
+        {schluessel && (
+          <input value={schNr} onChange={e => setSchNr(e.target.value)}
+            placeholder="Schluesselnummer / Beschriftung" style={{ ...inp, marginTop:7 }}/>
+        )}
+
+        <label style={lbl}>Haustier</label>
+        <Toggle checked={haustier} onChange={setTier} col={C.orange} icon="T" label="Haustier angetroffen"/>
+
+        <label style={lbl}>Notiz</label>
+        <textarea value={notiz} onChange={e => setNotiz(e.target.value)}
+          placeholder="Besonderheiten, Beobachtungen..."
+          rows={2} style={{ ...inp, resize:"none", height:62 }}/>
+
+        <div style={{ display:"flex", gap:10, marginTop:14 }}>
+          <button onClick={onClose} style={{ flex:1, padding:"12px", borderRadius:10,
+            background:"none", border:`1px solid ${C.border}`, color:C.muted, cursor:"pointer", fontSize:13 }}>
+            Abbrechen
+          </button>
+          <button onClick={() => onSave({
+            name, zeit, brandwohnung, verqualmt, durchsucht,
+            personVermutet:person, personVerblieben, personAnzahl, personGrund,
+            tueroffen, tuerAufgebrochen:aufgebr,
+            schluessel, schluesselNr:schNr, haustier, notiz,
+          })} style={{ flex:2, padding:"12px", borderRadius:10,
+            background:brandwohnung?C.yellow:C.accent,
+            border:"none", color:brandwohnung?"#000":"#fff", cursor:"pointer",
+            fontSize:15, fontFamily:"Rajdhani", fontWeight:700 }}>
+            SPEICHERN
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── ROOT ─────────────────────────────────────────────────────────────────────
+const SAVE_KEY = "wohnungskontrolle:einsatz";
+
+function App() {
+  const [screen,     setScreen]     = useState(1);
+  const [gebaeude,   setGebaeude]   = useState(null);
+  const [struktur,   setStruktur]   = useState(null);
+  const [letzterEinsatz, setLetzterEinsatz] = useState(null); // gespeicherter Einsatz
+  const [loadDone,   setLoadDone]   = useState(false);
+
+  // Beim Start: gespeicherten Einsatz laden
+  useEffect(() => {
+    function load() {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.gebaeude && saved.struktur) setLetzterEinsatz(saved);
+        }
+      } catch (_) {}
+      setLoadDone(true);
+    }
+    load();
+  }, []);
+
+  // Einsatz fortsetzen
+  function fortsetzen() {
+    if (!letzterEinsatz) return;
+    setGebaeude(letzterEinsatz.gebaeude);
+    setStruktur(letzterEinsatz.struktur);
+    setScreen(3);
+  }
+
+  if (!loadDone) {
+    return (
+      <div style={{ minHeight:"100vh", background:C.bg, display:"flex",
+        alignItems:"center", justifyContent:"center" }}>
+        <style>{GS}</style>
+        <div style={{ color:C.muted, fontFamily:"Rajdhani", fontSize:16 }}>Laden...</div>
+      </div>
+    );
+  }
+
+  if (screen === 1) {
+    return <Screen1
+      letzterEinsatz={letzterEinsatz}
+      onFortsetzen={fortsetzen}
+      onNext={g => { setGebaeude(g); setScreen(2); }}
+    />;
+  }
+  if (screen === 2) {
+    return <Screen2 gebaeude={gebaeude} onBack={() => setScreen(1)}
+      onNext={s => { setStruktur(s); setScreen(3); }}/>;
+  }
+  return <Screen3
+    gebaeude={gebaeude}
+    struktur={struktur}
+    onBack={() => setScreen(1)}
+    onSaveGlobal={(haeuser) => {
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify({ gebaeude, struktur, haeuser }));
+        setLetzterEinsatz({ gebaeude, struktur, haeuser });
+      } catch (_) {}
+    }}
+    onResetGlobal={() => {
+      try { localStorage.removeItem(SAVE_KEY); } catch (_) {}
+      setLetzterEinsatz(null);
+    }}
+    initialHaeuser={letzterEinsatz?.gebaeude?.id === gebaeude?.id &&
+      JSON.stringify(letzterEinsatz?.struktur) === JSON.stringify(struktur)
+        ? letzterEinsatz.haeuser : null}
+  />;
+}
+
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+
+  <!-- Service Worker fuer Offline-Nutzung -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('#').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
